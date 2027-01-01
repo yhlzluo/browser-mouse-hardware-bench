@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1.0">
+  <title>Browser Mouse Hardware Bench — Click Dwell, Flick Spinout &amp; Scroll Reversal</title>
+  <meta name="description" content="Zero-dependency MIT browser diagnostic bench for mouse press-to-release dwell time (ms), coalesced flick tracking, and 250ms scroll encoder reversals.">
+  <style>
+    :root { --bg:#0b1120; --card:#111827; --border:#1f2937; --text:#f1f5f9; --muted:#94a3b8; --accent:#38bdf8; --warn:#f43f5e; --ok:#34d399; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); line-height:1.55; }
+    .wrap { max-width:960px; margin:0 auto; padding:24px 16px 48px; }
+    h1 { font-size:1.75rem; margin:0 0 8px; }
+    .sub { color:var(--muted); margin:0 0 20px; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:16px; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:16px; }
+    .card h2 { margin:0 0 6px; font-size:1.1rem; color:var(--accent); }
+    .card p { margin:0 0 12px; font-size:0.9rem; color:var(--muted); }
+    .pad { border:2px dashed #334155; border-radius:12px; min-height:150px; display:flex; flex-direction:column; align-items:center; justify-content:center; cursor:pointer; user-select:none; background:#0f172a; transition:border-color .15s; }
+    .pad.active { border-color:var(--accent); }
+    .big { font-size:2rem; font-weight:800; }
+    .metrics { display:grid; grid-template-columns:repeat(2,1fr); gap:8px; margin-top:12px; font-size:0.85rem; }
+    .m { background:#0f172a; border:1px solid var(--border); border-radius:8px; padding:8px; }
+    .m span { display:block; color:var(--muted); font-size:0.75rem; }
+    .m strong { font-size:1.05rem; }
+    canvas { width:100%; height:170px; background:#0f172a; border:1px solid #334155; border-radius:10px; display:block; touch-action:none; }
+    .btns { margin-top:10px; display:flex; gap:8px; flex-wrap:wrap; }
+    button { background:#1e293b; color:var(--text); border:1px solid #334155; border-radius:8px; padding:6px 12px; cursor:pointer; font-weight:600; }
+    button:hover { border-color:var(--accent); }
+    .footer { margin-top:28px; padding:16px; border-radius:12px; background:var(--card); border:1px solid var(--border); font-size:0.9rem; color:var(--muted); }
+    a { color:var(--accent); text-decoration:none; }
+    a:hover { text-decoration:underline; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Browser Mouse Hardware Bench (MIT · Zero Dependencies)</h1>
+    <p class="sub">Client-side reference demo built with Pointer Events <code>getCoalescedEvents()</code>, <code>performance.now()</code>, and Wheel reversal timing.</p>
+
+    <div class="grid">
+      <section class="card">
+        <h2>1. Click Dwell &amp; Down→Click Lag</h2>
+        <p>Click inside the pad to measure press-to-release dwell duration (ms), DOM click pipeline delay, and &lt;15ms bounce glitches.</p>
+        <div class="pad" id="dwell-pad">
+          <div class="big" id="dwell-live">-- ms</div>
+          <small style="color:var(--muted)">Click Left / Right / Middle</small>
+        </div>
+        <div class="metrics">
+          <div class="m"><span>Avg Dwell</span><strong id="dwell-avg">-</strong></div>
+          <div class="m"><span>Down→Click Lag</span><strong id="dwell-lag">-</strong></div>
+          <div class="m"><span>Samples</span><strong id="dwell-cnt">0</strong></div>
+          <div class="m"><span>&lt;15ms Glitches</span><strong id="dwell-glitch">0</strong></div>
+        </div>
+        <div class="btns"><button id="dwell-rst">Reset</button></div>
+      </section>
+
+      <section class="card">
+        <h2>2. Coalesced Flick Spinout Plot</h2>
+        <p>Flick horizontally across the canvas. Red segments mark sudden vertical spikes or direction snaps from coalesced samples.</p>
+        <canvas id="flick-cv" width="520" height="240"></canvas>
+        <div class="metrics">
+          <div class="m"><span>Peak Velocity</span><strong id="flick-vel">0 px/s</strong></div>
+          <div class="m"><span>Coalesced Samples</span><strong id="flick-cnt">0</strong></div>
+          <div class="m"><span>Spike Flags</span><strong id="flick-flag">0</strong></div>
+          <div class="m"><span>Last dt</span><strong id="flick-dt">-</strong></div>
+        </div>
+        <div class="btns"><button id="flick-rst">Clear Canvas</button></div>
+      </section>
+
+      <section class="card">
+        <h2>3. Scroll Encoder Reversal (250ms)</h2>
+        <p>Scroll steadily in one direction inside this box. Opposing wheel ticks within 250ms are flagged as rotary encoder bounce.</p>
+        <div class="pad" id="wheel-pad">
+          <div class="big" id="wheel-rev">0 reversals</div>
+          <small style="color:var(--muted)" id="wheel-dir">Scroll steadily down or up</small>
+        </div>
+        <div class="metrics">
+          <div class="m"><span>Down Ticks</span><strong id="wheel-down">0</strong></div>
+          <div class="m"><span>Up Ticks</span><strong id="wheel-up">0</strong></div>
+          <div class="m"><span>Shortest Reverse</span><strong id="wheel-min">-</strong></div>
+          <div class="m"><span>Total Notches</span><strong id="wheel-tot">0</strong></div>
+        </div>
+        <div class="btns"><button id="wheel-rst">Reset</button></div>
+      </section>
+    </div>
+
+    <div class="footer">
+      <strong>Full 69+ Tool Production Suite:</strong> This open-source MIT demo powers the hardware diagnostic benches on
+      <a href="https://cpstest.top/" rel="noopener">cpstest.top</a>, including the full
+      <a href="https://cpstest.top/games/mouse-click-latency-test/" rel="noopener">Mouse Click Latency &amp; Dwell Analyzer</a>,
+      <a href="https://cpstest.top/games/mouse-sensor-spinout-test/" rel="noopener">Mouse Sensor Spinout Test</a>,
+      <a href="https://cpstest.top/games/mouse-wheel-scroll-direction-test/" rel="noopener">Scroll Wheel Reversal RMA Card</a>,
+      <a href="https://cpstest.top/games/auto-clicker-test/" rel="noopener">Debounce Interval Analyzer</a>, and
+      <a href="https://cpstest.top/30-second-cps-test/" rel="noopener">30-Second CPS Endurance Test</a>.
+      <br>Source code (MIT): <a href="https://github.com/yhlzluo/browser-mouse-hardware-bench" rel="noopener">github.com/yhlzluo/browser-mouse-hardware-bench</a>
+    </div>
+  </div>
+
+  <script>
+  (function(){
+    // 1. Dwell
+    const dPad = document.getElementById('dwell-pad'), dLive = document.getElementById('dwell-live'),
+          dAvg = document.getElementById('dwell-avg'), dLag = document.getElementById('dwell-lag'),
+          dCnt = document.getElementById('dwell-cnt'), dGl = document.getElementById('dwell-glitch');
+    let downMap = {}, lastDown = 0, dwells = [], lags = [], glitches = 0;
+    function renderDwell(){
+      dCnt.textContent = dwells.length; dGl.textContent = glitches;
+      dAvg.textContent = dwells.length ? (dwells.reduce((a,b)=>a+b,0)/dwells.length).toFixed(1)+' ms' : '-';
+      dLag.textContent = lags.length ? (lags.reduce((a,b)=>a+b,0)/lags.length).toFixed(1)+' ms' : '-';
+    }
+    dPad.addEventListener('pointerdown', e => { e.preventDefault(); const t=performance.now(); downMap[e.button]=t; lastDown=t; dPad.classList.add('active'); });
+    dPad.addEventListener('pointerup', e => {
+      dPad.classList.remove('active');
+      const s = downMap[e.button]; if (s === undefined) return; delete downMap[e.button];
+      const dw = Math.max(0.1, performance.now() - s); dwells.push(dw); if (dw < 15) glitches++;
+      dLive.textContent = dw.toFixed(1) + ' ms'; renderDwell();
+    });
+    dPad.addEventListener('click', () => { if (lastDown) { const lg = performance.now() - lastDown; if (lg < 2000) lags.push(lg); renderDwell(); } });
+    dPad.addEventListener('contextmenu', e => e.preventDefault());
+    document.getElementById('dwell-rst').onclick = () => { dwells=[]; lags=[]; glitches=0; dLive.textContent='-- ms'; renderDwell(); };
+
+    // 2. Coalesced Flick
+    const cv = document.getElementById('flick-cv'), ctx = cv.getContext('2d');
+    const fVel = document.getElementById('flick-vel'), fCnt = document.getElementById('flick-cnt'),
+          fFlag = document.getElementById('flick-flag'), fDt = document.getElementById('flick-dt');
+    let lx=null, ly=null, lts=0, peakV=0, fSamples=0, fFlags=0;
+    function clearCv(){ ctx.clearRect(0,0,cv.width,cv.height); lx=ly=null; peakV=0; fSamples=0; fFlags=0; fVel.textContent='0 px/s'; fCnt.textContent='0'; fFlag.textContent='0'; fDt.textContent='-'; }
+    cv.addEventListener('pointermove', e => {
+      const rect = cv.getBoundingClientRect();
+      const sx = cv.width / rect.width, sy = cv.height / rect.height;
+      const list = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [e];
+      for (const s of list) {
+        const x = (s.clientX - rect.left) * sx, y = (s.clientY - rect.top) * sy;
+        const ts = s.timeStamp || performance.now();
+        if (lx !== null) {
+          const dt = Math.max(0.25, ts - lts);
+          const dx = x - lx, dy = y - ly;
+          const v = (Math.hypot(dx, dy) / dt) * 1000;
+          if (v > peakV) peakV = v;
+          const spike = Math.abs(dy) > Math.max(38, Math.abs(dx) * 2.2) && v > 1600;
+          if (spike) fFlags++;
+          ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(x, y);
+          ctx.strokeStyle = spike ? '#f43f5e' : '#38bdf8'; ctx.lineWidth = spike ? 3 : 1.8; ctx.stroke();
+          fDt.textContent = dt.toFixed(2) + ' ms';
+        }
+        lx = x; ly = y; lts = ts; fSamples++;
+      }
+      fVel.textContent = Math.round(peakV) + ' px/s'; fCnt.textContent = String(fSamples); fFlag.textContent = String(fFlags);
+    });
+    cv.addEventListener('pointerleave', () => { lx = ly = null; });
+    document.getElementById('flick-rst').onclick = clearCv;
+
+    // 3. Wheel Reversal
+    const wPad = document.getElementById('wheel-pad'), wRev = document.getElementById('wheel-rev'),
+          wDir = document.getElementById('wheel-dir'), wDn = document.getElementById('wheel-down'),
+          wUp = document.getElementById('wheel-up'), wMin = document.getElementById('wheel-min'), wTot = document.getElementById('wheel-tot');
+    let lastDir = 0, lastW = 0, rev = 0, dn = 0, up = 0, minRev = null;
+    wPad.addEventListener('wheel', e => {
+      if (e.deltaY === 0) return; e.preventDefault();
+      const dir = Math.sign(e.deltaY), now = performance.now(), gap = now - lastW;
+      if (dir > 0) dn++; else up++;
+      if (lastDir !== 0 && dir !== lastDir && gap <= 250) {
+        rev++; minRev = minRev === null ? gap : Math.min(minRev, gap);
+      }
+      lastDir = dir; lastW = now;
+      wRev.textContent = rev + ' reversals'; wRev.style.color = rev > 0 ? '#f43f5e' : '#34d399';
+      wDir.textContent = dir > 0 ? 'Direction: Down' : 'Direction: Up';
+      wDn.textContent = dn; wUp.textContent = up; wTot.textContent = dn + up;
+      wMin.textContent = minRev !== null ? Math.round(minRev) + ' ms' : '-';
+    }, { passive: false });
+    document.getElementById('wheel-rst').onclick = () => { lastDir=0; lastW=0; rev=0; dn=0; up=0; minRev=null; wRev.textContent='0 reversals'; wRev.style.color=''; wDn.textContent='0'; wUp.textContent='0'; wTot.textContent='0'; wMin.textContent='-'; };
+  })();
+  </script>
+</body>
+</html>
